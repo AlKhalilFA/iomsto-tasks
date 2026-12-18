@@ -215,7 +215,7 @@ function startApp() {
   readHash();
   // كل مستخدم يبدأ بفلاتره ومسوداته، حتى لو دخل بعد شخص آخر على الجهاز نفسه
   S.filters = { owner: S.role === "member" ? S.me : "", level: "", status: "", sprint: "", q: "" };
-  S.drafts = {}; S.dataError = null;
+  S.drafts = {}; S.dataError = null; S.reply = null;
   const onErr = (e) => { S.dataError = authError(e); render(); };
   S.unsubs.push(onSnapshot(doc(db, "meta", "tasks"), (snap) => {
     const d = snap.exists() ? snap.data() : null;
@@ -356,6 +356,7 @@ function homeView() {
   const returned = mine.filter(t => stateOf(t.id).status === "doing" && stateOf(t.id).reviewNote);
   const sprintMine = nextSprint != null ? mine.filter(t => t.sprint === nextSprint && stateOf(t.id).status !== "approved") : [];
   const recentComments = [...S.comments].reverse().slice(0, 6);
+  const repliesToMe = [...S.comments].reverse().filter(c => c.replyTo === S.user.email && c.by !== S.user.email).slice(0, 5);
 
   return `
   <section class="hero">
@@ -379,6 +380,12 @@ function homeView() {
   <section class="card">
     <div class="card-h"><h2>مهامك في الدورة ${nextSprint}</h2><a href="#tasks" class="link">كل مهامك</a></div>
     ${listRows(sprintMine)}
+  </section>` : ""}
+
+  ${repliesToMe.length ? `
+  <section class="card">
+    <div class="card-h"><h2>ردود على تعليقاتك</h2></div>
+    <ul class="feed">${repliesToMe.map(c => feedComment(c)).join("")}</ul>
   </section>` : ""}
 
   <section class="grid3">${OWNERS.map(memberCard).join("")}</section>
@@ -522,7 +529,7 @@ function feedLog(l) {
 }
 function feedComment(c) {
   const t = TASK_BY_ID.get(c.taskId);
-  return `<li class="f-comment"><div><b>${esc(nameOf(c.by))}</b> علّق على
+  return `<li class="f-comment"><div><b>${esc(nameOf(c.by))}</b> ${c.parentId ? `ردّ على ${esc(nameOf(c.replyTo))} في` : "علّق على"}
     <a href="#task/${esc(c.taskId)}" class="code-link">${esc(c.taskId)}</a> ${t ? esc(t.title) : ""}
     <div class="note">${esc(c.text)}</div></div><time title="${fullDate(c.at)}">${ago(c.at)}</time></li>`;
 }
@@ -630,11 +637,7 @@ function modalHtml(t) {
         ${actions ? `<div class="actions">${actions}</div>` : ""}
 
         <h3 class="sec">التعليقات <span class="muted sm">${comments.length}</span></h3>
-        <ul class="comments">${comments.map(c => `
-          <li><div class="c-h"><b>${esc(nameOf(c.by))}</b><time title="${fullDate(c.at)}">${ago(c.at)}</time>
-            ${c.by === S.user.email || isApprover() ? `<button class="link danger sm" data-act="del-comment" data-id="${c.id}">حذف</button>` : ""}</div>
-            <p>${esc(c.text)}</p></li>`).join("") || `<li class="empty">لا توجد تعليقات. اسأل إذا كانت المهمة غير واضحة، أو شجّع صاحبها.</li>`}
-        </ul>
+        <ul class="comments">${commentsThread(t, comments)}</ul>
         <div class="quick">
           ${["المهمة غير مفهومة، أرجو التوضيح", "متى تتوقع إنهاءها؟", "أحسنت، عمل رائع 👏", "بالتوفيق، استمر 💪"].map(q => `<button class="chip" data-act="quick" data-text="${esc(q)}">${esc(q)}</button>`).join("")}
         </div>
@@ -649,6 +652,38 @@ function modalHtml(t) {
   </div>`;
 }
 
+/* ---------------- التعليقات والردود ---------------- */
+// الردود بمستوى واحد مثل فيسبوك: كل رد يُعلَّق تحت التعليق الأصلي، ويُذكر فيه اسم من يُرَدّ عليه
+function commentsThread(t, comments) {
+  if (!comments.length) return `<li class="empty">لا توجد تعليقات. اسأل إذا كانت المهمة غير واضحة، أو شجّع صاحبها.</li>`;
+  const ids = new Set(comments.map(c => c.id));
+  const tops = comments.filter(c => !c.parentId || !ids.has(c.parentId));
+  return tops.map(c => {
+    const replies = comments.filter(r => r.parentId === c.id);
+    const open = S.reply && S.reply.parentId === c.id;
+    return `<li class="c-top">${commentBody(c)}
+      ${replies.length || open ? `<ul class="replies">${replies.map(r => `<li>${commentBody(r)}</li>`).join("")}
+        ${open ? `<li class="reply-box">
+          <div class="muted sm">ردّ على <b>${esc(nameOf(S.reply.to))}</b></div>
+          <textarea id="replyBox" rows="2" maxlength="2000" placeholder="اكتب ردّك…">${esc(S.drafts["r_" + c.id] || "")}</textarea>
+          <div class="reply-act"><button class="btn primary sm" data-act="send-reply">إرسال الرد</button>
+          <button class="btn ghost sm" data-act="cancel-reply">إلغاء</button></div></li>` : ""}
+      </ul>` : ""}</li>`;
+  }).join("");
+}
+function commentBody(c) {
+  const isReply = !!c.parentId;
+  const top = isReply ? c.parentId : c.id;
+  return `<div class="c-h"><b>${esc(nameOf(c.by))}</b>
+      ${isReply && c.replyTo ? `<span class="muted sm">ردًّا على ${esc(nameOf(c.replyTo))}</span>` : ""}
+      <time title="${fullDate(c.at)}">${ago(c.at)}</time>
+      <span class="c-tools">
+        <button class="link sm" data-act="reply" data-parent="${esc(top)}" data-to="${esc(c.by)}">رد</button>
+        ${c.by === S.user.email || isApprover() ? `<button class="link danger sm" data-act="del-comment" data-id="${esc(c.id)}">حذف</button>` : ""}
+      </span></div>
+    <p>${esc(c.text)}</p>`;
+}
+
 /* ---------------- الكتابة في Firestore ---------------- */
 async function writeState(t, patch, logEntry) {
   if (S.busy) return; S.busy = true;
@@ -661,9 +696,11 @@ async function writeState(t, patch, logEntry) {
   } catch (e) { toast(authError(e), "err"); return false; }
   finally { S.busy = false; }
 }
-async function postComment(taskId, text) {
+async function postComment(taskId, text, reply) {
   text = text.trim(); if (!text) return false;
-  try { await addDoc(collection(db, "comments"), { taskId, text: text.slice(0, 2000), by: S.user.email, at: serverTimestamp() }); return true; }
+  const data = { taskId, text: text.slice(0, 2000), by: S.user.email, at: serverTimestamp() };
+  if (reply) { data.parentId = reply.parentId; data.replyTo = reply.to; }
+  try { await addDoc(collection(db, "comments"), data); return true; }
   catch (e) { toast(authError(e), "err"); return false; }
 }
 
@@ -682,7 +719,7 @@ document.addEventListener("click", async (ev) => {
     case "logout": await signOut(auth); location.hash = ""; break;
     case "change-pw": renderChangePassword(false); break;
     case "cancel-pw": root.innerHTML = ""; render(); break;
-    case "close": ev.preventDefault(); go(S.view); break;
+    case "close": ev.preventDefault(); S.reply = null; go(S.view); break;
     case "filter-owner": S.filters = { owner: el.dataset.owner, level: "", status: "", sprint: "", q: "" }; break;
     case "clear-filters": S.filters = { owner: S.role === "member" ? S.me : "", level: "", status: "", sprint: "", q: "" }; render(); break;
 
@@ -741,6 +778,20 @@ document.addEventListener("click", async (ev) => {
       if (await postComment(t.id, box?.value || "")) { S.drafts["c_" + t.id] = ""; if (box) box.value = ""; }
       break;
     }
+    case "reply": {
+      S.reply = { parentId: el.dataset.parent, to: el.dataset.to };
+      render();
+      document.getElementById("replyBox")?.focus();
+      break;
+    }
+    case "cancel-reply": S.reply = null; render(); break;
+    case "send-reply": {
+      const box = document.getElementById("replyBox");
+      if (!S.reply || !box) return;
+      const r = S.reply;
+      if (await postComment(t.id, box.value, r)) { S.drafts["r_" + r.parentId] = ""; S.reply = null; render(); }
+      break;
+    }
     case "del-comment": {
       if (!confirmBox("حذف التعليق؟")) return;
       try { await deleteDoc(doc(db, "comments", el.dataset.id)); } catch (e) { toast(authError(e), "err"); }
@@ -753,6 +804,7 @@ const confirmBox = (m) => window.confirm(m);
 document.addEventListener("input", (ev) => {
   const el = ev.target;
   if (el.id === "commentBox" && S.openId) S.drafts["c_" + S.openId] = el.value;
+  if (el.id === "replyBox" && S.reply) S.drafts["r_" + S.reply.parentId] = el.value;
   if (el.id === "submitNote" && S.openId) S.drafts["s_" + S.openId] = el.value;
   if (el.dataset.filter === "q") { S.filters.q = el.value; clearTimeout(S._qt); S._qt = setTimeout(render, 200); }
 });
@@ -763,4 +815,5 @@ document.addEventListener("change", (ev) => {
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && S.openId) go(S.view);
   if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey) && ev.target.id === "commentBox") document.querySelector('[data-act="comment"]')?.click();
+  if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey) && ev.target.id === "replyBox") document.querySelector('[data-act="send-reply"]')?.click();
 });

@@ -53,11 +53,13 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
     }
 
-    // التعليقات: كل الفريق يكتب، ولا تعديل، والحذف لصاحب التعليق أو خليل
+    // التعليقات والردود: كل الفريق يكتب، ولا تعديل، والحذف لصاحب التعليق أو خليل
     match /comments/{id} {
       allow read: if isTeam();
       allow create: if isTeam()
-        && request.resource.data.keys().hasOnly(['taskId', 'text', 'by', 'at'])
+        && request.resource.data.keys().hasOnly(['taskId', 'text', 'by', 'at', 'parentId', 'replyTo'])
+        && (!('parentId' in request.resource.data) || request.resource.data.parentId is string)
+        && (!('replyTo' in request.resource.data) || request.resource.data.replyTo is string)
         && request.resource.data.by == email()
         && request.resource.data.at == request.time
         && request.resource.data.text is string
