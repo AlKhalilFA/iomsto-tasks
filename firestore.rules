@@ -1,0 +1,91 @@
+rules_version = '2';
+
+// قواعد أمان موقع متابعة مهام IOMSTO
+// تُلصق كما هي في: Firebase Console ← Firestore Database ← Rules ← Publish
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function email()    { return request.auth.token.email; }
+
+    // حسابات الفريق الخمسة فقط
+    function isTeam() {
+      return signedIn() && email() in [
+        'khalil@iomsto.team', 'hamdi@iomsto.team', 'hisham@iomsto.team',
+        'yasser@iomsto.team', 'marwan@iomsto.team'
+      ];
+    }
+
+    // خليل: المعتمِد الوحيد
+    function isKhalil() { return signedIn() && email() == 'khalil@iomsto.team'; }
+
+    // صاحب المهمة بحسب رمزها: BE وBED لحمدي، FE وFED لهشام
+    function ownsTask(id) {
+      return (id.matches('^(BE|BED)-.*') && email() == 'hamdi@iomsto.team')
+          || (id.matches('^(FE|FED)-.*') && email() == 'hisham@iomsto.team');
+    }
+
+    function memberFields() {
+      return ['status', 'checks', 'updatedAt', 'updatedBy', 'submittedAt'];
+    }
+
+    // حالة كل مهمة
+    match /state/{taskId} {
+      allow read: if isTeam();
+
+      // خليل يكتب أي حالة
+      allow create, update: if isKhalil()
+        && request.resource.data.status in ['todo', 'doing', 'review', 'approved'];
+      allow delete: if isKhalil();
+
+      // صاحب المهمة: لا يستطيع وضع «معتمدة» ولا تعديل مهمة معتمدة ولا ملاحظات خليل
+      allow create: if isTeam() && ownsTask(taskId)
+        && request.resource.data.status in ['todo', 'doing', 'review']
+        && request.resource.data.keys().hasOnly(memberFields())
+        && request.resource.data.updatedBy == email()
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isTeam() && ownsTask(taskId)
+        && resource.data.status != 'approved'
+        && request.resource.data.status in ['todo', 'doing', 'review']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(memberFields())
+        && request.resource.data.updatedBy == email()
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    // التعليقات: كل الفريق يكتب، ولا تعديل، والحذف لصاحب التعليق أو خليل
+    match /comments/{id} {
+      allow read: if isTeam();
+      allow create: if isTeam()
+        && request.resource.data.keys().hasOnly(['taskId', 'text', 'by', 'at'])
+        && request.resource.data.by == email()
+        && request.resource.data.at == request.time
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 2000;
+      allow delete: if isKhalil() || (isTeam() && resource.data.by == email());
+    }
+
+    // سجل التغييرات: إضافة فقط باسم كاتبها، ولا تعديل ولا حذف
+    match /log/{id} {
+      allow read: if isTeam();
+      allow create: if isTeam()
+        && request.resource.data.keys().hasOnly(['taskId', 'action', 'note', 'by', 'at'])
+        && request.resource.data.by == email()
+        && request.resource.data.at == request.time;
+    }
+
+    // قائمة المهام: يقرؤها الفريق بعد الدخول، ولا ينشرها أو يعدّلها إلا خليل
+    match /meta/{docId} {
+      allow read: if isTeam();
+      allow write: if isKhalil();
+    }
+
+    // علامة تغيير كلمة المرور المؤقتة لكل مستخدم
+    match /users/{uid} {
+      allow read: if isTeam() && (request.auth.uid == uid || isKhalil());
+      allow write: if isTeam() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'pwChanged', 'at']);
+    }
+  }
+}
