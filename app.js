@@ -91,6 +91,9 @@ function authError(e) {
   if (c.includes("weak-password")) return "كلمة المرور ضعيفة. استخدم 8 أحرف على الأقل.";
   if (c.includes("requires-recent-login")) return "انتهت صلاحية الجلسة. اخرج وادخل مرة أخرى ثم أعد المحاولة.";
   if (c.includes("user-disabled")) return "هذا الحساب موقوف.";
+  if (c.includes("operation-not-allowed") || c.includes("configuration-not-found")) return "الدخول بالبريد وكلمة المرور غير مفعّل في Firebase (Authentication ← Sign-in method ← Email/Password).";
+  if (c.includes("api-key") || c.includes("app-not-authorized") || c.includes("unauthorized-domain")) return "إعدادات Firebase في الموقع لا تطابق المشروع، أو النطاق غير مضاف في Authorized domains.";
+  if (c.includes("missing-password")) return "اكتب كلمة المرور.";
   if (c.includes("permission-denied")) return "ليست لديك صلاحية لهذه العملية.";
   return "حدث خطأ غير متوقع: " + (c || e?.message || "");
 }
@@ -123,7 +126,15 @@ function renderLogin(msg = "") {
     if (email && !email.includes("@")) email += "@" + DOMAIN;
     const btn = f.querySelector("button[type=submit]");
     btn.disabled = true; btn.textContent = "جارٍ الدخول…";
-    try { await signInWithEmailAndPassword(auth, email, f.password.value); }
+    const pw = f.password.value;
+    try {
+      try { await signInWithEmailAndPassword(auth, email, pw); }
+      catch (e1) {
+        // كلمة مرور منسوخة من رسالة قد تحمل مسافة في أولها أو آخرها
+        if (pw !== pw.trim() && String(e1?.code).includes("invalid-credential")) await signInWithEmailAndPassword(auth, email, pw.trim());
+        else throw e1;
+      }
+    }
     catch (e) { f.querySelector(".form-msg").textContent = authError(e); btn.disabled = false; btn.textContent = "دخول"; }
   });
 }
@@ -140,11 +151,11 @@ function renderChangePassword(forced) {
         ? `مرحبًا ${esc(S.person.name)}. هذه أول مرة تدخل فيها، فاختر كلمة مرور خاصة بك قبل المتابعة. بريدك يبقى كما هو: <span dir="ltr">${esc(S.person.email)}</span>`
         : "اختر كلمة مرور جديدة. بريدك يبقى كما هو."}</p>
       <label>كلمة المرور الحالية${forced ? " (المؤقتة)" : ""}
-        <input name="cur" type="password" dir="ltr" autocomplete="current-password" required></label>
+        <div class="pw"><input name="cur" type="password" dir="ltr" autocomplete="current-password" required><button type="button" class="pw-eye" data-act="eye" aria-label="إظهار كلمة المرور">إظهار</button></div></label>
       <label>كلمة المرور الجديدة
-        <input name="nw" type="password" dir="ltr" autocomplete="new-password" minlength="8" required></label>
+        <div class="pw"><input name="nw" type="password" dir="ltr" autocomplete="new-password" minlength="8" required><button type="button" class="pw-eye" data-act="eye" aria-label="إظهار كلمة المرور">إظهار</button></div></label>
       <label>تأكيد كلمة المرور الجديدة
-        <input name="nw2" type="password" dir="ltr" autocomplete="new-password" minlength="8" required></label>
+        <div class="pw"><input name="nw2" type="password" dir="ltr" autocomplete="new-password" minlength="8" required><button type="button" class="pw-eye" data-act="eye" aria-label="إظهار كلمة المرور">إظهار</button></div></label>
       <p class="hint">8 أحرف على الأقل، ويُفضَّل أن تجمع بين حروف وأرقام.</p>
       <div class="form-msg"></div>
       <button class="btn primary wide" type="submit">حفظ كلمة المرور</button>
@@ -202,7 +213,9 @@ function stopListeners() { S.unsubs.forEach(f => f()); S.unsubs = []; S.states.c
 function startApp() {
   stopListeners();
   readHash();
-  if (S.role === "member" && !S.filters.owner) S.filters.owner = S.me;
+  // كل مستخدم يبدأ بفلاتره ومسوداته، حتى لو دخل بعد شخص آخر على الجهاز نفسه
+  S.filters = { owner: S.role === "member" ? S.me : "", level: "", status: "", sprint: "", q: "" };
+  S.drafts = {}; S.dataError = null;
   const onErr = (e) => { S.dataError = authError(e); render(); };
   S.unsubs.push(onSnapshot(doc(db, "meta", "tasks"), (snap) => {
     const d = snap.exists() ? snap.data() : null;
@@ -314,7 +327,7 @@ async function importTasksFile(file) {
   const ids = new Set();
   for (const t of list) {
     const pre = String(t?.id || "").split("-")[0];
-    if (!t?.id || !t.title || okOwner[pre] !== t.owner || !["must", "feature", "rec"].includes(t.level) || ids.has(t.id))
+    if (!/^(AN|BE|BED|FE|FED)-\d{1,2}$/.test(String(t?.id || "")) || !t.title || okOwner[pre] !== t.owner || !["must", "feature", "rec"].includes(t.level) || ids.has(t.id))
       return toast("مهمة غير صالحة في الملف: " + (t?.id || "بلا رمز"), "err");
     ids.add(t.id);
   }
@@ -575,7 +588,7 @@ function modalHtml(t) {
   } else if (S.role === "member" && isOwner) {
     if (st.status === "todo") actions = `<button class="btn primary" data-act="start">بدء العمل</button>`;
     else if (st.status === "doing") actions = `
-      <textarea id="submitNote" rows="2" placeholder="ملاحظة لخليل مع التسليم (اختياري): رابط طلب الدمج، ما لم يُنجَز…">${esc(S.drafts.submit || "")}</textarea>
+      <textarea id="submitNote" rows="2" placeholder="ملاحظة لخليل مع التسليم (اختياري): رابط طلب الدمج، ما لم يُنجَز…">${esc(S.drafts["s_" + t.id] || "")}</textarea>
       <button class="btn primary" data-act="submit" ${pr.complete ? "" : "disabled"}>إرسال للاعتماد</button>
       ${pr.complete ? "" : `<span class="muted sm">أكمل كل الشروط أولًا (${pr.done} من ${pr.total}).</span>`}`;
     else if (st.status === "review") actions = `<span class="muted sm">أُرسلت ${ago(st.submittedAt)}، وتنتظر مراجعة خليل.</span> <button class="btn ghost sm" data-act="withdraw">سحب الطلب للتعديل</button>`;
@@ -692,9 +705,9 @@ document.addEventListener("click", async (ev) => {
     case "start": await writeState(t, { status: "doing" }, { action: "start" }); break;
     case "submit": {
       if (!checkProgress(t, st).complete) return toast("أكمل كل الشروط أولًا", "err");
-      const note = (S.drafts.submit || "").trim();
+      const note = (S.drafts["s_" + t.id] || "").trim();
       if (await writeState(t, { status: "review", submittedAt: serverTimestamp() }, { action: "submit", note })) {
-        S.drafts.submit = ""; toast("أُرسلت المهمة إلى خليل للاعتماد", "ok");
+        S.drafts["s_" + t.id] = ""; toast("أُرسلت المهمة إلى خليل للاعتماد", "ok");
       }
       break;
     }
@@ -740,7 +753,7 @@ const confirmBox = (m) => window.confirm(m);
 document.addEventListener("input", (ev) => {
   const el = ev.target;
   if (el.id === "commentBox" && S.openId) S.drafts["c_" + S.openId] = el.value;
-  if (el.id === "submitNote") S.drafts.submit = el.value;
+  if (el.id === "submitNote" && S.openId) S.drafts["s_" + S.openId] = el.value;
   if (el.dataset.filter === "q") { S.filters.q = el.value; clearTimeout(S._qt); S._qt = setTimeout(render, 200); }
 });
 document.addEventListener("change", (ev) => {

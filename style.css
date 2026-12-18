@@ -39,6 +39,7 @@ h1, h2, h3 { margin: 0; line-height: 1.4; }
 .auth-card input { font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; width: 100%; }
 .auth-card input:focus { outline: 2px solid var(--gold); border-color: var(--gold); }
 .pw { position: relative; }
+.auth-card .pw input { padding-left: 76px; }
 .pw-eye { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); border: 0; background: var(--gold-l); color: var(--navy); border-radius: 6px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; }
 .form-msg { color: var(--bad); min-height: 1.2em; font-size: 14px; }
 .hint { color: var(--muted); font-size: 13px; margin: 0; text-align: center; }
