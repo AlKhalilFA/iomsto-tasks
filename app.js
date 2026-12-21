@@ -106,7 +106,7 @@ function renderLogin(msg = "") {
     <form class="auth-card" id="loginForm" autocomplete="on">
       <div class="brand-mark">IOMSTO</div>
       <h1>متابعة مهام الفريق</h1>
-      <p class="muted">نظام إدارة العمليات الداخلية للمؤسسات التقنية</p>
+      <p class="muted">نظام إدارة العمليات الداخلية للشركات التقنية</p>
       <label>البريد الإلكتروني
         <input name="email" type="text" dir="ltr" inputmode="email" autocomplete="username" placeholder="name@${DOMAIN}" required>
       </label>
